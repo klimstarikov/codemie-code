@@ -1,0 +1,55 @@
+name: Update kit on Windows
+on: push
+permissions: { contents: read }
+jobs:
+  kit:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { id: default, os: windows-2025, file: START.cmd }
+          - { id: fast-disk, os: windows-2025, file: START.cmd, root: 'D:\kit test\codemie-update-kit' }
+          - { id: letters, os: windows-2022, file: START.cmd, root: 'D:\Łódź тест\codemie-update-kit' }
+          - { id: antivirus, os: windows-2025, file: START.cmd, root: 'D:\av\codemie-update-kit', av: true }
+          - { id: sleep, os: windows-2025, file: SLEEP-TEST.cmd, root: 'D:\s\codemie-update-kit' }
+    name: ${{ matrix.id }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Turn the antivirus on
+        if: matrix.av
+        shell: powershell
+        continue-on-error: true
+        run: |
+          $p = Get-MpPreference
+          if ($p.ExclusionPath) { Remove-MpPreference -ExclusionPath $p.ExclusionPath }
+          Set-MpPreference -DisableRealtimeMonitoring $false
+          Start-Sleep 5
+          Get-MpComputerStatus | Format-List AMRunningMode, RealTimeProtectionEnabled, OnAccessProtectionEnabled
+          "exclusions left: $((Get-MpPreference).ExclusionPath)"
+      - name: Unpack as a person would
+        shell: powershell
+        run: |
+          $d = "$env:USERPROFILE\Downloads\my kit"; New-Item -ItemType Directory -Force $d | Out-Null
+          Expand-Archive codemie-update-kit.zip $d; Get-ChildItem "$d\codemie-update-kit"
+      - name: Run
+        shell: cmd
+        env: { KIT_ROOT: '${{ matrix.root }}' }
+        run: |
+          call "%USERPROFILE%\Downloads\my kit\codemie-update-kit\${{ matrix.file }}" < nul
+      - name: What is left
+        if: always()
+        shell: powershell
+        env: { KIT_ROOT: '${{ matrix.root }}' }
+        run: |
+          foreach ($r in @($env:KIT_ROOT, "$env:LOCALAPPDATA\codemie-update-kit", "$env:APPDATA\codemie-update-kit")) { if ($r) { "$r exists: $(Test-Path -LiteralPath $r)" } }
+          "tasks: $(@(schtasks /Query /FO CSV | Select-String 'codemie').Count)"
+          "processes: $(@(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*codemie-update-kit*' -and $_.ProcessId -ne $PID }).Count)"
+          Copy-Item "$env:USERPROFILE\Downloads\my kit\codemie-update-kit\results" results -Recurse -ErrorAction SilentlyContinue
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'r-${{ matrix.id }}', path: results }
